@@ -558,16 +558,18 @@ class DigitalSpecimenMatchingServiceTest {
 	@Test
 	void testColIdentificationIsNotMatchedAgain() {
 		// Given
-		var colIdentification = givenIdentification(true, givenAaBrevis().withDwcTaxonID(COL_URI + ACCEPTED_COL_ID));
-		var event = givenEventWithIdentifications(colIdentification);
+		// a specimen that already has a source and a COL identification
+		var event = givenEventWithIdentifications(givenIdentification(false, givenAaBrevis()),
+				givenIdentification(true, givenAaBrevis().withDwcTaxonID(COL_URI + ACCEPTED_COL_ID)));
 
 		// When
 		service.handleMessages(List.of(event));
 
 		// Then
 		then(client).shouldHaveNoInteractions();
-		assertThat(capturedSpecimen().getOdsHasIdentifications())
-			.containsExactly(givenIdentification(true, givenAaBrevis().withDwcTaxonID(COL_URI + ACCEPTED_COL_ID)));
+		assertThat(capturedSpecimen().getOdsHasIdentifications()).containsExactly(
+				givenIdentification(false, givenAaBrevis()),
+				givenIdentification(true, givenAaBrevis().withDwcTaxonID(COL_URI + ACCEPTED_COL_ID)));
 	}
 
 	@Test

@@ -350,16 +350,16 @@ public class DigitalSpecimenMatchingService {
 					event.digitalSpecimenWrapper().physicalSpecimenID());
 			return;
 		}
+		if (identifications.stream().anyMatch(this::isColIdentification)) {
+			log.debug("{} already contains a COL identification, skipping taxonomic resolution",
+					event.digitalSpecimenWrapper().physicalSpecimenID());
+			return;
+		}
 		for (int identificationKey = 0; identificationKey < identifications.size(); identificationKey++) {
 			var identification = identifications.get(identificationKey);
-			if (isColIdentification(identification)) {
-				log.debug("Identification: {} already has been matched to COL", identification);
-			}
-			else {
-				var queries = matchIdentification(identification);
-				if (!queries.isEmpty()) {
-					queryMap.put(new IdentificationMatchKey(eventKey, identificationKey), queries);
-				}
+			var queries = matchIdentification(identification);
+			if (!queries.isEmpty()) {
+				queryMap.put(new IdentificationMatchKey(eventKey, identificationKey), queries);
 			}
 		}
 	}

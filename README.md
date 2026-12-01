@@ -15,8 +15,9 @@ the Digital Specimen.
 - For every taxon identification a query is built from the scientific name (or the accepted name
   usage when the scientific name is empty or blank), authorship, epithets, rank and classification.
   An identification is only matched when all its taxon identifications have a name.
-  Identifications that already come from the Catalogue of Life (every `dwc:taxonID` starts with
-  `https://www.catalogueoflife.org/data/taxon/`) are not matched again.
+- Specimens that already contain a Catalogue of Life identification (every `dwc:taxonID` starts
+  with `https://www.catalogueoflife.org/data/taxon/`) are not matched again; their identifications
+  are left unchanged.
 - All queries of a batch are sent to the matching-ws batch endpoint (`POST /v2/species/match`, at
   most 1000 queries per call).
 - The source identifications are never changed, apart from the preferred flag (see below). See
@@ -48,7 +49,7 @@ The new identification:
 
 The preferred flag (`ods:isVerifiedIdentification`) moves to the new identification when the
 source identification was preferred: its flag is `true`, or it is empty and it is the only
-identification that does not come from the Catalogue of Life. The new identification is then
+identification of the specimen. The new identification is then
 `true` and the source identification becomes `false`. Otherwise the new identification gets the
 same flag as the source and the source is left unchanged.
 
