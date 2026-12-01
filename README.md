@@ -14,16 +14,43 @@ the Digital Specimen.
   extraterrestrial specimens are passed on unchanged.
 - For every taxon identification a query is built from the scientific name (or the accepted name
   usage when the scientific name is empty or blank), authorship, epithets, rank and classification.
-  All queries of a batch are sent to the matching-ws batch endpoint (`POST /v2/species/match`, at
+  An identification is only matched when all its taxon identifications have a name.
+  Identifications that already come from the Catalogue of Life (every `dwc:taxonID` starts with
+  `https://www.catalogueoflife.org/data/taxon/`) are not matched again.
+- All queries of a batch are sent to the matching-ws batch endpoint (`POST /v2/species/match`, at
   most 1000 queries per call).
-- When a match is found, the taxon identification is overwritten with the accepted usage from
-  matching-ws: scientific name, HTML label, authorship, rank, taxonomic status, epithets and
-  classification. The year of publication is parsed from the authorship with the GBIF name parser.
-- The original scientific names are stored in `dwc:verbatimIdentification`, separated by a pipe
-  `|` when there are multiple taxon identifications.
-- A link to the Catalogue of Life taxon is added as an entity relationship (`hasCOLID`).
-- The specimen name and topic discipline are updated from the accepted identification.
+- The source identifications are never changed, apart from the preferred flag (see below). See
+  [Identifications](#identifications) for what is added.
+- A link to the Catalogue of Life taxon is added as an entity relationship (`hasCOLID`), unless the
+  specimen already has one for the same taxon.
+- The specimen name and topic discipline are updated from the accepted identification: the only
+  identification, or else the first with `ods:isVerifiedIdentification` set to `true`.
 - The updated event is published to the next RabbitMQ exchange.
+
+## Identifications
+
+When every taxon identification of an identification has a confident match (match type `EXACT`
+or `VARIANT`), a new Catalogue of Life identification is added after the existing ones. Other
+match types (`HIGHERRANK`, `NONE`, etc.) are ignored: the specimen keeps only its source
+identification. An identification with several taxon identifications results in one new
+identification with the same number of taxon identifications.
+
+The new identification:
+
+- copies all attributes of the source identification (`@id`, type, identification ID, type
+  status, verbatim identification, date identified, remarks, qualifier, agents and citations),
+  except the taxonomy;
+- gets one taxon identification per match, filled with the accepted usage from matching-ws:
+  `dwc:taxonID` (the COL taxon URI), scientific name, HTML label, authorship, rank, taxonomic
+  status, epithets and classification. The year of publication is parsed from the authorship with
+  the GBIF name parser;
+- gets this service as an extra agent (`ods:hasAgents`, role `taxon-resolver`).
+
+The preferred flag (`ods:isVerifiedIdentification`) moves to the new identification when the
+source identification was preferred: its flag is `true`, or it is empty and it is the only
+identification that does not come from the Catalogue of Life. The new identification is then
+`true` and the source identification becomes `false`. Otherwise the new identification gets the
+same flag as the source and the source is left unchanged.
 
 ## Error handling
 

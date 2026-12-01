@@ -4,6 +4,7 @@ import eu.dissco.nusearch.client.MatchingClient;
 import eu.dissco.nusearch.domain.DigitalSpecimenEvent;
 import eu.dissco.nusearch.domain.request.ClassificationQuery;
 import eu.dissco.nusearch.domain.request.NameUsageQuery;
+import eu.dissco.nusearch.domain.response.MatchType;
 import eu.dissco.nusearch.property.ApplicationProperties;
 import eu.dissco.nusearch.schema.*;
 import eu.dissco.nusearch.schema.DigitalSpecimen.OdsTopicDiscipline;
@@ -103,23 +104,31 @@ class DigitalSpecimenMatchingServiceTest {
 			.withDwcBasisOfRecord("PreservedSpecimen")
 			.withOdsTopicDiscipline(OdsTopicDiscipline.BOTANY)
 			.withOdsSpecimenName("Myrosmodes brevis (Schltr.) Garay")
-			.withOdsHasIdentifications(List.of(new Identification().withDwcVerbatimIdentification("Aa brevis")
-				.withOdsHasTaxonIdentifications(List.of(new TaxonIdentification().withId(COL_URI + ACCEPTED_COL_ID)
-					.withDwcTaxonID(COL_URI + ACCEPTED_COL_ID)
-					.withDwcScientificName("Myrosmodes brevis (Schltr.) Garay")
-					.withOdsScientificNameHTMLLabel("<i>Myrosmodes</i> <i>brevis</i> (Schltr.) Garay")
-					.withDwcScientificNameAuthorship("(Schltr.) Garay")
-					.withDwcTaxonRank("SPECIES")
-					.withDwcKingdom("Plantae")
-					.withDwcPhylum("Tracheophyta")
-					.withDwcClass("Liliopsida")
-					.withDwcOrder("Asparagales")
-					.withDwcFamily("Orchidaceae")
-					.withDwcGenus("Myrosmodes")
-					.withDwcSpecificEpithet("brevis")
-					.withDwcTaxonomicStatus("ACCEPTED")
-					.withDwcGenericName("Myrosmodes")))))
+			.withOdsHasIdentifications(List.of(new Identification().withOdsIsVerifiedIdentification(false)
+				.withOdsHasTaxonIdentifications(List
+					.of(new TaxonIdentification().withDwcScientificName("Aa brevis").withDwcOrder("Asparagales"))),
+					new Identification().withOdsIsVerifiedIdentification(true)
+						.withOdsHasAgents(List.of(expectedAgent()))
+						.withOdsHasTaxonIdentifications(List.of(expectedColTaxonIdentification()))))
 			.withOdsHasEntityRelationships(List.of(expectedEntityRelationship()));
+	}
+
+	private static TaxonIdentification expectedColTaxonIdentification() {
+		return new TaxonIdentification().withId(COL_URI + ACCEPTED_COL_ID)
+			.withDwcTaxonID(COL_URI + ACCEPTED_COL_ID)
+			.withDwcScientificName("Myrosmodes brevis (Schltr.) Garay")
+			.withOdsScientificNameHTMLLabel("<i>Myrosmodes</i> <i>brevis</i> (Schltr.) Garay")
+			.withDwcScientificNameAuthorship("(Schltr.) Garay")
+			.withDwcTaxonRank("SPECIES")
+			.withDwcKingdom("Plantae")
+			.withDwcPhylum("Tracheophyta")
+			.withDwcClass("Liliopsida")
+			.withDwcOrder("Asparagales")
+			.withDwcFamily("Orchidaceae")
+			.withDwcGenus("Myrosmodes")
+			.withDwcSpecificEpithet("brevis")
+			.withDwcTaxonomicStatus("ACCEPTED")
+			.withDwcGenericName("Myrosmodes");
 	}
 
 	private static EntityRelationship expectedEntityRelationship() {
@@ -128,19 +137,43 @@ class DigitalSpecimenMatchingServiceTest {
 			.withDwcRelatedResourceID(ACCEPTED_COL_ID)
 			.withDwcRelationshipOfResource("hasCOLID")
 			.withOdsRelatedResourceURI(URI.create(COL_URI + ACCEPTED_COL_ID))
-			.withOdsHasAgents(List.of(new Agent().withType(SCHEMA_SOFTWARE_APPLICATION)
-				.withId("https://doi.org/10.5281/zenodo.14380476")
-				.withSchemaName("DiSSCo Name Usage Search Service")
-				.withSchemaIdentifier("https://doi.org/10.5281/zenodo.14380476")
-				.withOdsHasRoles(List.of(new OdsHasRole().withType("schema:Role").withSchemaRoleName("taxon-resolver")))
-				.withOdsHasIdentifiers(List.of(new Identifier().withId("https://doi.org/10.5281/zenodo.14380476")
-					.withType("ods:Identifier")
-					.withDctermsType(DctermsType.DOI)
-					.withDctermsTitle("DOI")
-					.withOdsIsPartOfLabel(false)
-					.withOdsGupriLevel(GLOBALLY_UNIQUE_STABLE_PERSISTENT_RESOLVABLE_FDO_COMPLIANT)
-					.withOdsIdentifierStatus(OdsIdentifierStatus.PREFERRED)
-					.withDctermsIdentifier("https://doi.org/10.5281/zenodo.14380476")))));
+			.withOdsHasAgents(List.of(expectedAgent()));
+	}
+
+	private static Agent expectedAgent() {
+		return new Agent().withType(SCHEMA_SOFTWARE_APPLICATION)
+			.withId("https://doi.org/10.5281/zenodo.14380476")
+			.withSchemaName("DiSSCo Name Usage Search Service")
+			.withSchemaIdentifier("https://doi.org/10.5281/zenodo.14380476")
+			.withOdsHasRoles(List.of(new OdsHasRole().withType("schema:Role").withSchemaRoleName("taxon-resolver")))
+			.withOdsHasIdentifiers(List.of(new Identifier().withId("https://doi.org/10.5281/zenodo.14380476")
+				.withType("ods:Identifier")
+				.withDctermsType(DctermsType.DOI)
+				.withDctermsTitle("DOI")
+				.withOdsIsPartOfLabel(false)
+				.withOdsGupriLevel(GLOBALLY_UNIQUE_STABLE_PERSISTENT_RESOLVABLE_FDO_COMPLIANT)
+				.withOdsIdentifierStatus(OdsIdentifierStatus.PREFERRED)
+				.withDctermsIdentifier("https://doi.org/10.5281/zenodo.14380476")));
+	}
+
+	private static Identification givenIdentification(Boolean verified, TaxonIdentification... taxonIdentifications) {
+		return new Identification().withOdsIsVerifiedIdentification(verified)
+			.withOdsHasTaxonIdentifications(List.of(taxonIdentifications));
+	}
+
+	private static TaxonIdentification givenAaBrevis() {
+		return new TaxonIdentification().withDwcScientificName("Aa brevis").withDwcOrder("Asparagales");
+	}
+
+	private static DigitalSpecimenEvent givenEventWithIdentifications(Identification... identifications) {
+		var event = givenDigitalSpecimenEvent();
+		event.digitalSpecimenWrapper().attributes().setOdsHasIdentifications(new ArrayList<>(List.of(identifications)));
+		return event;
+	}
+
+	private DigitalSpecimen capturedSpecimen() {
+		then(publisherService).should().sendMessage(eventCaptor.capture());
+		return eventCaptor.getValue().digitalSpecimenWrapper().attributes();
 	}
 
 	@BeforeEach
@@ -248,7 +281,6 @@ class DigitalSpecimenMatchingServiceTest {
 		// Given
 		given(client.getNameMatches(List.of(AA_BREVIS_QUERY))).willReturn(List.of(givenNoMatch()));
 		var expected = givenDigitalSpecimen(OdsTopicDiscipline.UNCLASSIFIED);
-		expected.getOdsHasIdentifications().getFirst().setDwcVerbatimIdentification("Aa brevis");
 
 		// When
 		service.handleMessages(List.of(givenDigitalSpecimenEvent()));
@@ -270,13 +302,9 @@ class DigitalSpecimenMatchingServiceTest {
 
 		// Then
 		then(client).shouldHaveNoInteractions();
-		then(publisherService).should().sendMessage(eventCaptor.capture());
-		var identification = eventCaptor.getValue()
-			.digitalSpecimenWrapper()
-			.attributes()
-			.getOdsHasIdentifications()
-			.getFirst();
-		assertThat(identification.getDwcVerbatimIdentification()).isNull();
+		assertThat(capturedSpecimen().getOdsHasIdentifications()).singleElement()
+			.extracting(Identification::getOdsIsVerifiedIdentification)
+			.isNull();
 	}
 
 	@Test
@@ -285,13 +313,13 @@ class DigitalSpecimenMatchingServiceTest {
 		var event = givenDigitalSpecimenEvent();
 		event.digitalSpecimenWrapper()
 			.attributes()
-			.setOdsHasIdentifications(List.of(
+			.setOdsHasIdentifications(new ArrayList<>(List.of(
 					new Identification().withOdsHasTaxonIdentifications(List
 						.of(new TaxonIdentification().withDwcScientificName("Aa brevis").withDwcOrder("Asparagales"))),
 					new Identification().withOdsHasTaxonIdentifications(List.of(
 							new TaxonIdentification().withDwcScientificName("Aa brevis").withDwcOrder("Asparagales"),
 							new TaxonIdentification().withDwcScientificName("Aa brevis")
-								.withDwcOrder("Asparagales")))));
+								.withDwcOrder("Asparagales"))))));
 		var queries = Collections.nCopies(3, AA_BREVIS_QUERY);
 		given(client.getNameMatches(queries)).willReturn(Collections.nCopies(3, givenNameUsageMatch()));
 
@@ -299,11 +327,15 @@ class DigitalSpecimenMatchingServiceTest {
 		service.handleMessages(List.of(event));
 
 		// Then
-		then(publisherService).should().sendMessage(eventCaptor.capture());
-		var result = eventCaptor.getValue().digitalSpecimenWrapper().attributes();
+		var result = capturedSpecimen();
 		assertThat(result.getOdsHasEntityRelationships()).containsExactly(expectedEntityRelationship());
-		assertThat(result.getOdsHasIdentifications().get(1).getDwcVerbatimIdentification())
-			.isEqualTo("Aa brevis | Aa brevis");
+		var identifications = result.getOdsHasIdentifications();
+		assertThat(identifications).hasSize(4);
+		assertThat(identifications.get(2).getOdsHasTaxonIdentifications())
+			.containsExactly(expectedColTaxonIdentification());
+		assertThat(identifications.get(3).getOdsHasTaxonIdentifications())
+			.containsExactly(expectedColTaxonIdentification(), expectedColTaxonIdentification());
+		assertThat(identifications).extracting(Identification::getOdsIsVerifiedIdentification).containsOnlyNulls();
 	}
 
 	@Test
@@ -312,18 +344,17 @@ class DigitalSpecimenMatchingServiceTest {
 		var existingRelationship = new EntityRelationship().withDwcRelationshipOfResource("hasCOLID")
 			.withDwcRelatedResourceID(ACCEPTED_COL_ID);
 		var specimen = givenDigitalSpecimen(OdsTopicDiscipline.BOTANY);
-		specimen.setOdsHasEntityRelationships(List.of(existingRelationship));
+		specimen.setOdsHasEntityRelationships(new ArrayList<>(List.of(existingRelationship)));
 		given(client.getNameMatches(List.of(AA_BREVIS_QUERY))).willReturn(List.of(givenNameUsageMatch()));
 
 		// When
 		service.handleMessages(List.of(givenDigitalSpecimenEvent(specimen)));
 
 		// Then
-		then(publisherService).should().sendMessage(eventCaptor.capture());
-		var result = eventCaptor.getValue().digitalSpecimenWrapper().attributes();
+		var result = capturedSpecimen();
 		assertThat(result.getOdsHasEntityRelationships()).containsExactly(existingRelationship);
 		assertThat(
-				result.getOdsHasIdentifications().getFirst().getOdsHasTaxonIdentifications().getFirst().getDwcTaxonID())
+				result.getOdsHasIdentifications().getLast().getOdsHasTaxonIdentifications().getFirst().getDwcTaxonID())
 			.isEqualTo(COL_URI + ACCEPTED_COL_ID);
 	}
 
@@ -337,10 +368,9 @@ class DigitalSpecimenMatchingServiceTest {
 		service.handleMessages(List.of(givenDigitalSpecimenEvent()));
 
 		// Then
-		then(publisherService).should().sendMessage(eventCaptor.capture());
-		var result = eventCaptor.getValue().digitalSpecimenWrapper().attributes();
+		var result = capturedSpecimen();
 		var taxonIdentification = result.getOdsHasIdentifications()
-			.getFirst()
+			.getLast()
 			.getOdsHasTaxonIdentifications()
 			.getFirst();
 		assertThat(taxonIdentification.getDwcTaxonID()).isEqualTo(COL_URI + MATCHED_COL_ID);
@@ -397,12 +427,8 @@ class DigitalSpecimenMatchingServiceTest {
 		service.handleMessages(List.of(givenDigitalSpecimenEvent()));
 
 		// Then
-		then(publisherService).should().sendMessage(eventCaptor.capture());
-		var taxonIdentification = eventCaptor.getValue()
-			.digitalSpecimenWrapper()
-			.attributes()
-			.getOdsHasIdentifications()
-			.getFirst()
+		var taxonIdentification = capturedSpecimen().getOdsHasIdentifications()
+			.getLast()
 			.getOdsHasTaxonIdentifications()
 			.getFirst();
 		assertThat(taxonIdentification.getDwcNamePublishedInYear()).isEqualTo(expectedYear);
@@ -424,6 +450,167 @@ class DigitalSpecimenMatchingServiceTest {
 		then(publisherService).should().sendMessage(eventCaptor.capture());
 		assertThat(eventCaptor.getValue().digitalSpecimenWrapper().attributes().getOdsTopicDiscipline())
 			.isEqualTo(expected);
+	}
+
+	static Stream<Arguments> preferredFlagCases() {
+		return Stream.of(arguments(null, false, true, "Myrosmodes brevis (Schltr.) Garay"),
+				arguments(true, false, true, "Myrosmodes brevis (Schltr.) Garay"),
+				arguments(false, false, false, "Aa brevis"));
+	}
+
+	@ParameterizedTest
+	@MethodSource("preferredFlagCases")
+	void testPreferredFlagSingleIdentification(Boolean sourceVerified, Boolean expectedSourceVerified,
+			Boolean expectedColVerified, String expectedSpecimenName) {
+		// Given
+		var event = givenEventWithIdentifications(givenIdentification(sourceVerified, givenAaBrevis()));
+		given(client.getNameMatches(List.of(AA_BREVIS_QUERY))).willReturn(List.of(givenNameUsageMatch()));
+
+		// When
+		service.handleMessages(List.of(event));
+
+		// Then
+		var result = capturedSpecimen();
+		assertThat(result.getOdsHasIdentifications()).extracting(Identification::getOdsIsVerifiedIdentification)
+			.containsExactly(expectedSourceVerified, expectedColVerified);
+		assertThat(result.getOdsSpecimenName()).isEqualTo(expectedSpecimenName);
+	}
+
+	@Test
+	void testPreferredFlagOnlyMovesFromPreferredIdentification() {
+		// Given
+		var event = givenEventWithIdentifications(givenIdentification(true, givenAaBrevis()),
+				givenIdentification(false, givenAaBrevis()));
+		given(client.getNameMatches(List.of(AA_BREVIS_QUERY, AA_BREVIS_QUERY)))
+			.willReturn(List.of(givenNameUsageMatch(), givenNameUsageMatch()));
+
+		// When
+		service.handleMessages(List.of(event));
+
+		// Then
+		var result = capturedSpecimen();
+		assertThat(result.getOdsHasIdentifications()).extracting(Identification::getOdsIsVerifiedIdentification)
+			.containsExactly(false, false, true, false);
+		assertThat(result.getOdsSpecimenName()).isEqualTo("Myrosmodes brevis (Schltr.) Garay");
+	}
+
+	@Test
+	void testMixedBatchMatchesTheRightSpecimen() {
+		// Given
+		var geologyEvent = givenDigitalSpecimenEvent(OdsTopicDiscipline.GEOLOGY);
+		given(client.getNameMatches(List.of(AA_BREVIS_QUERY))).willReturn(List.of(givenNameUsageMatch()));
+
+		// When
+		service.handleMessages(List.of(geologyEvent, givenDigitalSpecimenEvent()));
+
+		// Then
+		then(publisherService).should(times(2)).sendMessage(eventCaptor.capture());
+		assertThat(eventCaptor.getAllValues()).containsExactly(givenDigitalSpecimenEvent(OdsTopicDiscipline.GEOLOGY),
+				givenDigitalSpecimenEvent(expectedDigitalSpecimen()));
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = MatchType.class, names = { "HIGHERRANK", "CANONICAL", "AMBIGUOUS" })
+	void testNoConfidentMatch(MatchType matchType) {
+		// Given
+		given(client.getNameMatches(List.of(AA_BREVIS_QUERY))).willReturn(List.of(givenNameUsageMatch(matchType)));
+
+		// When
+		service.handleMessages(List.of(givenDigitalSpecimenEvent()));
+
+		// Then
+		var result = capturedSpecimen();
+		assertThat(result.getOdsHasIdentifications()).singleElement()
+			.isEqualTo(givenIdentification(null, givenAaBrevis()));
+		assertThat(result.getOdsHasEntityRelationships()).isEmpty();
+	}
+
+	@Test
+	void testOneUnconfidentTaxonSkipsIdentification() {
+		// Given
+		var event = givenEventWithIdentifications(givenIdentification(null, givenAaBrevis(), givenAaBrevis()));
+		given(client.getNameMatches(List.of(AA_BREVIS_QUERY, AA_BREVIS_QUERY)))
+			.willReturn(List.of(givenNameUsageMatch(), givenNameUsageMatch(MatchType.HIGHERRANK)));
+
+		// When
+		service.handleMessages(List.of(event));
+
+		// Then
+		var result = capturedSpecimen();
+		assertThat(result.getOdsHasIdentifications()).hasSize(1);
+		assertThat(result.getOdsHasEntityRelationships()).isEmpty();
+	}
+
+	@Test
+	void testOneNamelessTaxonSkipsIdentification() {
+		// Given
+		var event = givenEventWithIdentifications(
+				givenIdentification(null, givenAaBrevis(), new TaxonIdentification().withDwcOrder("Asparagales")));
+
+		// When
+		service.handleMessages(List.of(event));
+
+		// Then
+		then(client).shouldHaveNoInteractions();
+		assertThat(capturedSpecimen().getOdsHasIdentifications()).hasSize(1);
+	}
+
+	@Test
+	void testColIdentificationIsNotMatchedAgain() {
+		// Given
+		var colIdentification = givenIdentification(true, givenAaBrevis().withDwcTaxonID(COL_URI + ACCEPTED_COL_ID));
+		var event = givenEventWithIdentifications(colIdentification);
+
+		// When
+		service.handleMessages(List.of(event));
+
+		// Then
+		then(client).shouldHaveNoInteractions();
+		assertThat(capturedSpecimen().getOdsHasIdentifications())
+			.containsExactly(givenIdentification(true, givenAaBrevis().withDwcTaxonID(COL_URI + ACCEPTED_COL_ID)));
+	}
+
+	@Test
+	void testColIdentificationCopiesSourceAttributes() {
+		// Given
+		var sourceAgent = new Agent().withSchemaName("A. Collector");
+		var citation = new Citation().withDctermsTitle("Flora of Ecuador");
+		var source = givenIdentification(null, givenAaBrevis()).withId("identification-1")
+			.withType("ods:Identification")
+			.withDwcIdentificationID("ID-1")
+			.withOdsIdentificationType(Identification.OdsIdentificationType.TAXON_IDENTIFICATION)
+			.withDwcTypeStatus("holotype")
+			.withDwcVerbatimIdentification("Aa brevis Schltr.")
+			.withDwcDateIdentified("1920-05-01")
+			.withDwcIdentificationRemarks("Det. by hand")
+			.withDwcIdentificationQualifier("cf.")
+			.withOdsHasAgents(new ArrayList<>(List.of(sourceAgent)))
+			.withOdsHasCitations(new ArrayList<>(List.of(citation)));
+		var event = givenEventWithIdentifications(source);
+		given(client.getNameMatches(List.of(AA_BREVIS_QUERY))).willReturn(List.of(givenNameUsageMatch()));
+		var expectedCol = new Identification().withId("identification-1")
+				.withType("ods:Identification")
+				.withDwcIdentificationID("ID-1")
+				.withOdsIdentificationType(Identification.OdsIdentificationType.TAXON_IDENTIFICATION)
+				.withDwcTypeStatus("holotype")
+				.withDwcVerbatimIdentification("Aa brevis Schltr.")
+				.withDwcDateIdentified("1920-05-01")
+				.withDwcIdentificationRemarks("Det. by hand")
+				.withDwcIdentificationQualifier("cf.")
+				.withOdsIsVerifiedIdentification(true)
+				.withOdsHasAgents(List.of(sourceAgent, expectedAgent()))
+				.withOdsHasCitations(List.of(citation))
+				.withOdsHasTaxonIdentifications(List.of(expectedColTaxonIdentification()));
+
+		// When
+		service.handleMessages(List.of(event));
+
+		// Then
+		var identifications = capturedSpecimen().getOdsHasIdentifications();
+		assertThat(identifications).hasSize(2);
+		assertThat(identifications.getLast()).isEqualTo(expectedCol);
+		assertThat(identifications.getFirst().getOdsHasTaxonIdentifications()).containsExactly(givenAaBrevis());
+		assertThat(identifications.getFirst().getOdsHasAgents()).containsExactly(sourceAgent);
 	}
 
 	@ParameterizedTest
