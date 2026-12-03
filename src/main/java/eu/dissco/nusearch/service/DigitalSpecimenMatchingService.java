@@ -108,10 +108,6 @@ public class DigitalSpecimenMatchingService {
 		return match.diagnostics() != null && CONFIDENT_MATCH_TYPES.contains(match.diagnostics().matchType());
 	}
 
-	private static <T> List<T> copyOf(List<T> list) {
-		return list == null ? new ArrayList<>() : new ArrayList<>(list);
-	}
-
 	static Rank parseRank(String value) {
 		if (value == null || value.isBlank()) {
 			return null;
@@ -125,8 +121,7 @@ public class DigitalSpecimenMatchingService {
 		}
 	}
 
-	private static void setTaxonClassification(TaxonIdentification taxonIdentification,
-			List<RankedName> classification) {
+	private static void setTaxonRanks(TaxonIdentification taxonIdentification, List<RankedName> classification) {
 		if (classification == null) {
 			return;
 		}
@@ -261,6 +256,12 @@ public class DigitalSpecimenMatchingService {
 		log.info("Processed {} events", events.size());
 	}
 
+	/**
+	 * Applies the taxonomic match to the Digital Specimen based on the position of the
+	 * event and identification This means adding a new Identification for each match, if
+	 * the match is a confident match It will then switch the isVerifiedIdentification if
+	 * needed and add the ER to COL
+	 */
 	private void applyMatches(List<DigitalSpecimenEvent> events,
 			Map<IdentificationMatchKey, List<NameUsageMatch>> matchedUsages) {
 		matchedUsages.forEach((key, nameMatches) -> {
@@ -292,7 +293,7 @@ public class DigitalSpecimenMatchingService {
 		if (verified != null) {
 			return verified;
 		}
-		return identifications.stream().filter(i -> !isColIdentification(i)).count() == 1;
+		return identifications.size() == 1;
 	}
 
 	private Identification createColIdentification(Identification sourceIdentification,
@@ -307,8 +308,8 @@ public class DigitalSpecimenMatchingService {
 			.withDwcIdentificationRemarks(sourceIdentification.getDwcIdentificationRemarks())
 			.withOdsIsVerifiedIdentification(sourceIdentification.getOdsIsVerifiedIdentification())
 			.withDwcIdentificationQualifier(sourceIdentification.getDwcIdentificationQualifier())
-			.withOdsHasAgents(copyOf(sourceIdentification.getOdsHasAgents()))
-			.withOdsHasCitations(copyOf(sourceIdentification.getOdsHasCitations()))
+			.withOdsHasAgents(new ArrayList<>(sourceIdentification.getOdsHasAgents()))
+			.withOdsHasCitations(new ArrayList<>(sourceIdentification.getOdsHasCitations()))
 			.withOdsHasTaxonIdentifications(createColTaxon(nameMatch));
 		colIdentification.getOdsHasAgents().add(getNameMatchingAgent());
 		return colIdentification;
@@ -342,6 +343,13 @@ public class DigitalSpecimenMatchingService {
 		return matches;
 	}
 
+	/**
+	 * Creates the NameUsageQuery when there are valid non already matched
+	 * identifications. The queries are added to a map where the position of the event and
+	 * the identification are the key. As one identification can have multiple taxon
+	 * identifications this is a list of queries. If there is already an existing COL
+	 * identification on the specimen we will skip the specimen
+	 */
 	private void collectQueries(DigitalSpecimenEvent event, int eventKey,
 			LinkedHashMap<IdentificationMatchKey, List<NameUsageQuery>> queryMap) {
 		var identifications = event.digitalSpecimenWrapper().attributes().getOdsHasIdentifications();
@@ -396,7 +404,7 @@ public class DigitalSpecimenMatchingService {
 			taxonIdentification.setDwcInfraspecificEpithet(usage.infraspecificEpithet());
 			taxonIdentification.setDwcSpecificEpithet(usage.specificEpithet());
 			taxonIdentification.setDwcGenericName(usage.genericName());
-			setTaxonClassification(taxonIdentification, match.classification());
+			setTaxonRanks(taxonIdentification, match.classification());
 			taxonIdentification.setDwcTaxonID(COL_URI + usage.key());
 			taxonIdentification.setId(COL_URI + usage.key());
 			// matching-ws leaves the status of the accepted usage empty
