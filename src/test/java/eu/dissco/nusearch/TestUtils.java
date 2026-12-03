@@ -11,6 +11,7 @@ import org.gbif.nameparser.api.NomCode;
 import org.gbif.nameparser.api.Rank;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -60,6 +61,12 @@ public class TestUtils {
 				"<i>Myrosmodes</i> <i>brevis</i> (Schltr.) Garay");
 	}
 
+	public static NameUsageMatch givenNameUsageMatch(MatchType matchType) {
+		var match = givenNameUsageMatch();
+		return new NameUsageMatch(match.usage(), match.acceptedUsage(), match.classification(),
+				givenDiagnostics(matchType), null, null, true, null, null);
+	}
+
 	public static NameUsageMatch givenNoMatch() {
 		return new NameUsageMatch(null, null, List.of(), givenDiagnostics(MatchType.NONE), null, null, false, null,
 				null);
@@ -97,8 +104,8 @@ public class TestUtils {
 			.withDwcBasisOfRecord(basisOfRecord)
 			.withOdsTopicDiscipline(topicDiscipline)
 			.withOdsSpecimenName("Aa brevis")
-			.withOdsHasIdentifications(
-					List.of(new Identification().withOdsHasTaxonIdentifications(List.of(taxonIdentifications))));
+			.withOdsHasIdentifications(new ArrayList<>(
+					List.of(new Identification().withOdsHasTaxonIdentifications(List.of(taxonIdentifications)))));
 	}
 
 }
