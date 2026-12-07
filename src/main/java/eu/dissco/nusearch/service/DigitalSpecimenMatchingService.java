@@ -2,6 +2,7 @@ package eu.dissco.nusearch.service;
 
 import eu.dissco.nusearch.client.MatchingClient;
 import eu.dissco.nusearch.domain.DigitalSpecimenEvent;
+import eu.dissco.nusearch.domain.IdentificationMatchKey;
 import eu.dissco.nusearch.domain.request.ClassificationQuery;
 import eu.dissco.nusearch.domain.request.NameUsageQuery;
 import eu.dissco.nusearch.domain.response.MatchType;
@@ -51,6 +52,8 @@ public class DigitalSpecimenMatchingService {
 	private static final Set<OdsTopicDiscipline> BIO_TOPIC_DISCIPLINES = Set.of(MICROBIOLOGY, ANTHROPOLOGY, BOTANY,
 			ZOOLOGY, PALAEONTOLOGY, OTHER_BIODIVERSITY, ECOLOGY, UNCLASSIFIED);
 
+	private static final Set<MatchType> CONFIDENT_MATCH_TYPES = EnumSet.of(MatchType.EXACT, MatchType.VARIANT);
+
 	// matching-ws accepts at most 1000 queries per call
 	private static final int MAX_QUERIES_PER_CALL = 1000;
 
@@ -62,8 +65,7 @@ public class DigitalSpecimenMatchingService {
 
 	private final ApplicationProperties properties;
 
-	private static PendingMatch mapTaxonIdentification(DigitalSpecimenEvent event,
-			TaxonIdentification taxonIdentification, StringBuilder verbatimIdentification) {
+	private NameUsageQuery mapTaxonIdentification(TaxonIdentification taxonIdentification) {
 		log.debug("Handling taxon identification: {}", taxonIdentification);
 		var specimenName = taxonIdentification.getDwcScientificName();
 		if (specimenName == null || specimenName.isBlank()) {
@@ -73,11 +75,7 @@ public class DigitalSpecimenMatchingService {
 			log.debug("No name to match in taxon identification: {}", taxonIdentification);
 			return null;
 		}
-		if (!verbatimIdentification.isEmpty()) {
-			verbatimIdentification.append(" | ");
-		}
-		verbatimIdentification.append(specimenName);
-		return new PendingMatch(event, taxonIdentification, toQuery(taxonIdentification, specimenName));
+		return toQuery(taxonIdentification, specimenName);
 	}
 
 	private static NameUsageQuery toQuery(TaxonIdentification taxonIdentification, String specimenName) {
@@ -106,6 +104,10 @@ public class DigitalSpecimenMatchingService {
 			.build();
 	}
 
+	private static boolean isConfidentMatch(NameUsageMatch match) {
+		return match.diagnostics() != null && CONFIDENT_MATCH_TYPES.contains(match.diagnostics().matchType());
+	}
+
 	static Rank parseRank(String value) {
 		if (value == null || value.isBlank()) {
 			return null;
@@ -119,8 +121,7 @@ public class DigitalSpecimenMatchingService {
 		}
 	}
 
-	private static void setTaxonClassification(TaxonIdentification taxonIdentification,
-			List<RankedName> classification) {
+	private static void setTaxonRanks(TaxonIdentification taxonIdentification, List<RankedName> classification) {
 		if (classification == null) {
 			return;
 		}
@@ -231,12 +232,13 @@ public class DigitalSpecimenMatchingService {
 
 	public void handleMessages(List<DigitalSpecimenEvent> events) {
 		log.info("Received a batch of {} events", events.size());
+		var queryMap = new LinkedHashMap<IdentificationMatchKey, List<NameUsageQuery>>();
 		var eventsToResolve = new ArrayList<DigitalSpecimenEvent>();
-		var pendingMatches = new ArrayList<PendingMatch>();
-		for (var event : events) {
+		for (int i = 0; i < events.size(); i++) {
+			var event = events.get(i);
 			if (isTaxResolutionNeeded(event)) {
 				eventsToResolve.add(event);
-				pendingMatches.addAll(collectQueries(event));
+				collectQueries(event, i, queryMap);
 			}
 			else {
 				log.debug("Skipping taxonomic resolution for event: {} with topicDisciplines: {}",
@@ -244,81 +246,175 @@ public class DigitalSpecimenMatchingService {
 						event.digitalSpecimenWrapper().attributes().getDwcBasisOfRecord());
 			}
 		}
-		var matchedUsages = matchAll(pendingMatches);
-		for (var event : eventsToResolve) {
-			addEntityRelationships(event, matchedUsages.getOrDefault(event, List.of()));
+		var matchedUsages = matchAll(queryMap);
+		applyMatches(events, matchedUsages);
+		eventsToResolve.forEach(event -> {
 			setUpdatedSpecimenName(event);
 			setUpdatedTopicDiscipline(event);
-		}
+		});
 		events.forEach(publisherService::sendMessage);
 		log.info("Processed {} events", events.size());
 	}
 
-	private Map<DigitalSpecimenEvent, List<Usage>> matchAll(List<PendingMatch> pendingMatches) {
-		var matchedUsages = new IdentityHashMap<DigitalSpecimenEvent, List<Usage>>();
-		for (int start = 0; start < pendingMatches.size(); start += MAX_QUERIES_PER_CALL) {
-			var chunk = pendingMatches.subList(start, Math.min(start + MAX_QUERIES_PER_CALL, pendingMatches.size()));
-			var results = client.getNameMatches(chunk.stream().map(PendingMatch::query).toList());
-			if (results.size() != chunk.size()) {
-				throw new IllegalStateException(
-						"Matching service returned " + results.size() + " results for " + chunk.size() + " queries");
-			}
-			for (int i = 0; i < chunk.size(); i++) {
-				var pending = chunk.get(i);
-				var match = results.get(i);
-				if (match.diagnostics() == null || match.diagnostics().matchType() == MatchType.NONE) {
-					log.info("No match found for taxon: {}", pending.taxonIdentification());
+	/**
+	 * Applies the taxonomic match to the Digital Specimen based on the position of the
+	 * event and identification This means adding a new Identification for each match, if
+	 * the match is a confident match It will then switch the isVerifiedIdentification if
+	 * needed and add the ER to COL
+	 */
+	private void applyMatches(List<DigitalSpecimenEvent> events,
+			Map<IdentificationMatchKey, List<NameUsageMatch>> matchedUsages) {
+		matchedUsages.forEach((key, nameMatches) -> {
+			var event = events.get(key.event());
+			var identifications = event.digitalSpecimenWrapper().attributes().getOdsHasIdentifications();
+			var sourceIdentification = identifications.get(key.identification());
+			if (nameMatches.stream().allMatch(DigitalSpecimenMatchingService::isConfidentMatch)) {
+				var preferred = isPreferred(sourceIdentification, identifications);
+				var colIdentification = createColIdentification(sourceIdentification, nameMatches);
+				if (preferred) {
+					colIdentification.setOdsIsVerifiedIdentification(Boolean.TRUE);
+					sourceIdentification.setOdsIsVerifiedIdentification(Boolean.FALSE);
 				}
-				else {
-					setTaxonIdentificationValues(pending.taxonIdentification(), match);
-					matchedUsages.computeIfAbsent(pending.event(), _ -> new ArrayList<>())
-						.add(determineAcceptedUsage(match));
-				}
+				addEntityRelationships(event, nameMatches);
+				identifications.add(colIdentification);
 			}
-		}
-		return matchedUsages;
+			else {
+				log.debug("No confident match {} for sourceIdentification {} of specimen {}",
+						nameMatches.stream()
+							.map(nm -> nm.diagnostics() != null ? nm.diagnostics().matchType() : "empty")
+							.toList(),
+						sourceIdentification, event.digitalSpecimenWrapper().attributes().getOdsPhysicalSpecimenID());
+			}
+		});
 	}
 
-	private List<PendingMatch> collectQueries(DigitalSpecimenEvent event) {
-		var pendingMatches = new ArrayList<PendingMatch>();
+	private boolean isPreferred(Identification sourceIdentification, List<Identification> identifications) {
+		var verified = sourceIdentification.getOdsIsVerifiedIdentification();
+		if (verified != null) {
+			return verified;
+		}
+		return identifications.size() == 1;
+	}
+
+	private Identification createColIdentification(Identification sourceIdentification,
+			List<NameUsageMatch> nameMatch) {
+		var colIdentification = new Identification().withId(sourceIdentification.getId())
+			.withType(sourceIdentification.getType())
+			.withDwcIdentificationID(sourceIdentification.getDwcIdentificationID())
+			.withOdsIdentificationType(sourceIdentification.getOdsIdentificationType())
+			.withDwcTypeStatus(sourceIdentification.getDwcTypeStatus())
+			.withDwcVerbatimIdentification(sourceIdentification.getDwcVerbatimIdentification())
+			.withDwcDateIdentified(sourceIdentification.getDwcDateIdentified())
+			.withDwcIdentificationRemarks(sourceIdentification.getDwcIdentificationRemarks())
+			.withOdsIsVerifiedIdentification(sourceIdentification.getOdsIsVerifiedIdentification())
+			.withDwcIdentificationQualifier(sourceIdentification.getDwcIdentificationQualifier())
+			.withOdsHasAgents(new ArrayList<>(sourceIdentification.getOdsHasAgents()))
+			.withOdsHasCitations(new ArrayList<>(sourceIdentification.getOdsHasCitations()))
+			.withOdsHasTaxonIdentifications(createColTaxon(nameMatch));
+		colIdentification.getOdsHasAgents().add(getNameMatchingAgent());
+		return colIdentification;
+	}
+
+	private Map<IdentificationMatchKey, List<NameUsageMatch>> matchAll(
+			LinkedHashMap<IdentificationMatchKey, List<NameUsageQuery>> pendingMatches) {
+		var queries = pendingMatches.values().stream().flatMap(List::stream).toList();
+		var results = new ArrayList<NameUsageMatch>(queries.size());
+		for (int start = 0; start < queries.size(); start += MAX_QUERIES_PER_CALL) {
+			var chunk = queries.subList(start, Math.min(start + MAX_QUERIES_PER_CALL, queries.size()));
+			var chunkResults = client.getNameMatches(chunk);
+			if (chunkResults.size() != chunk.size()) {
+				throw new IllegalStateException("Matching service returned " + chunkResults.size()
+						+ " chunkResults for " + chunk.size() + " queries");
+			}
+			results.addAll(chunkResults);
+		}
+		return connectMatches(pendingMatches, results);
+	}
+
+	private LinkedHashMap<IdentificationMatchKey, List<NameUsageMatch>> connectMatches(
+			LinkedHashMap<IdentificationMatchKey, List<NameUsageQuery>> pendingMatches, List<NameUsageMatch> results) {
+		var matches = new LinkedHashMap<IdentificationMatchKey, List<NameUsageMatch>>();
+		var offset = 0;
+		for (var entry : pendingMatches.entrySet()) {
+			var size = entry.getValue().size();
+			matches.put(entry.getKey(), results.subList(offset, offset + size));
+			offset += size;
+		}
+		return matches;
+	}
+
+	/**
+	 * Creates the NameUsageQuery when there are valid non already matched
+	 * identifications. The queries are added to a map where the position of the event and
+	 * the identification are the key. As one identification can have multiple taxon
+	 * identifications this is a list of queries. If there is already an existing COL
+	 * identification on the specimen we will skip the specimen
+	 */
+	private void collectQueries(DigitalSpecimenEvent event, int eventKey,
+			LinkedHashMap<IdentificationMatchKey, List<NameUsageQuery>> queryMap) {
 		var identifications = event.digitalSpecimenWrapper().attributes().getOdsHasIdentifications();
 		if (identifications == null) {
 			log.debug("{} contains no identifications that need to be resolved",
 					event.digitalSpecimenWrapper().physicalSpecimenID());
-			return pendingMatches;
+			return;
 		}
-		for (var identification : identifications) {
-			var taxonIdentifications = identification.getOdsHasTaxonIdentifications();
-			if (taxonIdentifications != null) {
-				var verbatimIdentification = new StringBuilder();
-				taxonIdentifications.stream()
-					.map(ti -> mapTaxonIdentification(event, ti, verbatimIdentification))
-					.filter(Objects::nonNull)
-					.forEach(pendingMatches::add);
-				if (!verbatimIdentification.isEmpty()) {
-					identification.setDwcVerbatimIdentification(verbatimIdentification.toString());
-				}
+		if (identifications.stream().anyMatch(this::isColIdentification)) {
+			log.debug("{} already contains a COL identification, skipping taxonomic resolution",
+					event.digitalSpecimenWrapper().physicalSpecimenID());
+			return;
+		}
+		for (int identificationKey = 0; identificationKey < identifications.size(); identificationKey++) {
+			var identification = identifications.get(identificationKey);
+			var queries = matchIdentification(identification);
+			if (!queries.isEmpty()) {
+				queryMap.put(new IdentificationMatchKey(eventKey, identificationKey), queries);
 			}
 		}
-		return pendingMatches;
 	}
 
-	private void setTaxonIdentificationValues(TaxonIdentification taxonIdentification, NameUsageMatch match) {
-		var usage = determineAcceptedUsage(match);
-		taxonIdentification.setDwcNamePublishedInYear(publishedInYear(usage));
-		taxonIdentification.setDwcInfragenericEpithet(usage.infragenericEpithet());
-		taxonIdentification.setDwcInfraspecificEpithet(usage.infraspecificEpithet());
-		taxonIdentification.setDwcSpecificEpithet(usage.specificEpithet());
-		taxonIdentification.setDwcGenericName(usage.genericName());
-		setTaxonClassification(taxonIdentification, match.classification());
-		taxonIdentification.setDwcTaxonID(COL_URI + usage.key());
-		taxonIdentification.setId(COL_URI + usage.key());
-		// matching-ws leaves the status of the accepted usage empty
-		taxonIdentification.setDwcTaxonomicStatus(match.acceptedUsage() != null ? "ACCEPTED" : usage.status());
-		taxonIdentification.setDwcScientificName(usage.name());
-		taxonIdentification.setOdsScientificNameHTMLLabel(usage.formattedName());
-		taxonIdentification.setDwcScientificNameAuthorship(usage.authorship());
-		taxonIdentification.setDwcTaxonRank(usage.rank() != null ? usage.rank().name() : null);
+	private List<NameUsageQuery> matchIdentification(Identification identification) {
+		var taxonIdentifications = identification.getOdsHasTaxonIdentifications();
+		if (taxonIdentifications != null) {
+			var queries = taxonIdentifications.stream().map(this::mapTaxonIdentification).toList();
+			if (queries.stream().anyMatch(Objects::isNull)) {
+				log.debug("No valid specimen name for at least one taxon identification, skipping identification");
+				return List.of();
+			}
+			return queries;
+		}
+		return List.of();
+	}
+
+	private boolean isColIdentification(Identification identification) {
+		if (identification.getOdsHasTaxonIdentifications() == null
+				|| identification.getOdsHasTaxonIdentifications().isEmpty()) {
+			return false;
+		}
+		return identification.getOdsHasTaxonIdentifications()
+			.stream()
+			.allMatch(ti -> ti.getDwcTaxonID() != null && ti.getDwcTaxonID().startsWith(COL_URI));
+	}
+
+	private List<TaxonIdentification> createColTaxon(List<NameUsageMatch> matches) {
+		return matches.stream().map(match -> {
+			var usage = determineAcceptedUsage(match);
+			var taxonIdentification = new TaxonIdentification();
+			taxonIdentification.setDwcNamePublishedInYear(publishedInYear(usage));
+			taxonIdentification.setDwcInfragenericEpithet(usage.infragenericEpithet());
+			taxonIdentification.setDwcInfraspecificEpithet(usage.infraspecificEpithet());
+			taxonIdentification.setDwcSpecificEpithet(usage.specificEpithet());
+			taxonIdentification.setDwcGenericName(usage.genericName());
+			setTaxonRanks(taxonIdentification, match.classification());
+			taxonIdentification.setDwcTaxonID(COL_URI + usage.key());
+			taxonIdentification.setId(COL_URI + usage.key());
+			// matching-ws leaves the status of the accepted usage empty
+			taxonIdentification.setDwcTaxonomicStatus(match.acceptedUsage() != null ? "ACCEPTED" : usage.status());
+			taxonIdentification.setDwcScientificName(usage.name());
+			taxonIdentification.setOdsScientificNameHTMLLabel(usage.formattedName());
+			taxonIdentification.setDwcScientificNameAuthorship(usage.authorship());
+			taxonIdentification.setDwcTaxonRank(usage.rank() != null ? usage.rank().name() : null);
+			return taxonIdentification;
+		}).toList();
 	}
 
 	/**
@@ -335,9 +431,10 @@ public class DigitalSpecimenMatchingService {
 		return parsedName != null ? parsedName.getCombinationAuthorship().getYear() : null;
 	}
 
-	private void addEntityRelationships(DigitalSpecimenEvent event, List<Usage> matchedUsages) {
+	private void addEntityRelationships(DigitalSpecimenEvent event, List<NameUsageMatch> matchedUsages) {
 		var existingColIds = colIdList(event);
 		matchedUsages.stream()
+			.map(DigitalSpecimenMatchingService::determineAcceptedUsage)
 			.filter(usage -> !existingColIds.contains(usage.key()))
 			.collect(Collectors.toMap(Usage::key, usage -> usage, (existing, _) -> existing, LinkedHashMap::new))
 			.values()
@@ -353,25 +450,23 @@ public class DigitalSpecimenMatchingService {
 				.withDwcRelationshipOfResource(COL_RELATION_OF_RESOURCE)
 				.withOdsRelatedResourceURI(URI.create(COL_URI + usage.key()))
 				.withDwcRelatedResourceID(usage.key())
-				.withOdsHasAgents(List.of(new Agent().withType(Type.SCHEMA_SOFTWARE_APPLICATION)
-					.withId(properties.getPid())
-					.withSchemaIdentifier(properties.getPid())
-					.withSchemaName(properties.getName())
-					.withOdsHasRoles(
-							List.of(new OdsHasRole().withSchemaRoleName("taxon-resolver").withType("schema:Role")))
-					.withOdsHasIdentifiers(List.of(new Identifier().withId(properties.getPid())
-						.withType("ods:Identifier")
-						.withDctermsType(DctermsType.DOI)
-						.withDctermsTitle("DOI")
-						.withOdsIsPartOfLabel(false)
-						.withOdsGupriLevel(OdsGupriLevel.GLOBALLY_UNIQUE_STABLE_PERSISTENT_RESOLVABLE_FDO_COMPLIANT)
-						.withOdsIdentifierStatus(OdsIdentifierStatus.PREFERRED)
-						.withDctermsIdentifier(properties.getPid()))))));
+				.withOdsHasAgents(List.of(getNameMatchingAgent())));
 	}
 
-	private record PendingMatch(DigitalSpecimenEvent event, TaxonIdentification taxonIdentification,
-			NameUsageQuery query) {
-
+	private Agent getNameMatchingAgent() {
+		return new Agent().withType(Type.SCHEMA_SOFTWARE_APPLICATION)
+			.withId(properties.getPid())
+			.withSchemaIdentifier(properties.getPid())
+			.withSchemaName(properties.getName())
+			.withOdsHasRoles(List.of(new OdsHasRole().withSchemaRoleName("taxon-resolver").withType("schema:Role")))
+			.withOdsHasIdentifiers(List.of(new Identifier().withId(properties.getPid())
+				.withType("ods:Identifier")
+				.withDctermsType(DctermsType.DOI)
+				.withDctermsTitle("DOI")
+				.withOdsIsPartOfLabel(false)
+				.withOdsGupriLevel(OdsGupriLevel.GLOBALLY_UNIQUE_STABLE_PERSISTENT_RESOLVABLE_FDO_COMPLIANT)
+				.withOdsIdentifierStatus(OdsIdentifierStatus.PREFERRED)
+				.withDctermsIdentifier(properties.getPid())));
 	}
 
 }
